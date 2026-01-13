@@ -5,7 +5,8 @@ use std::{
 };
 
 use aya_obj::generated::{
-    SO_ATTACH_BPF, SO_DETACH_BPF, bpf_prog_type::BPF_PROG_TYPE_SOCKET_FILTER,
+    SO_ATTACH_BPF, SO_ATTACH_REUSEPORT_EBPF, SO_DETACH_BPF,
+    bpf_prog_type::BPF_PROG_TYPE_SOCKET_FILTER,
 };
 use libc::{SOL_SOCKET, setsockopt};
 use thiserror::Error;
@@ -50,17 +51,27 @@ pub enum SocketFilterError {
 /// # let mut bpf = aya::Ebpf::load(&[])?;
 /// use std::net::TcpStream;
 /// use aya::programs::SocketFilter;
+/// use aya::programs::socket_filter::SocketFilterKind;
 ///
 /// let mut client = TcpStream::connect("127.0.0.1:1234")?;
 /// let prog: &mut SocketFilter = bpf.program_mut("filter_packets").unwrap().try_into()?;
 /// prog.load()?;
-/// prog.attach(&client)?;
+/// prog.attach(&client, SocketFilterKind::Attach)?;
 /// # Ok::<(), Error>(())
 /// ```
 #[derive(Debug)]
 #[doc(alias = "BPF_PROG_TYPE_SOCKET_FILTER")]
 pub struct SocketFilter {
     pub(crate) data: ProgramData<SocketFilterLink>,
+}
+
+/// Kind of socket filter program
+#[derive(Debug, Copy, Clone)]
+pub enum SocketFilterKind {
+    /// SO_ATTACH_EBPF
+    Attach,
+    /// SO_ATTACH_REUSEPORT_EBPF
+    AttachReuseport,
 }
 
 impl SocketFilter {
@@ -75,22 +86,38 @@ impl SocketFilter {
     /// Attaches the filter on the given socket.
     ///
     /// The returned value can be used to detach from the socket, see [SocketFilter::detach].
-    pub fn attach<T: AsFd>(&mut self, socket: T) -> Result<SocketFilterLinkId, ProgramError> {
+    pub fn attach<T: AsFd>(
+        &mut self,
+        socket: T,
+        socket_kind: SocketFilterKind,
+    ) -> Result<SocketFilterLinkId, ProgramError> {
         let prog_fd = self.fd()?;
         let prog_fd = prog_fd.as_fd();
         let prog_fd = prog_fd.as_raw_fd();
         let socket = socket.as_fd();
         let socket = socket.as_raw_fd();
 
-        let ret = unsafe {
-            setsockopt(
-                socket,
-                SOL_SOCKET,
-                SO_ATTACH_BPF as i32,
-                std::ptr::from_ref(&prog_fd).cast(),
-                std::mem::size_of_val(&prog_fd) as u32,
-            )
+        let ret = match socket_kind {
+            SocketFilterKind::Attach => unsafe {
+                setsockopt(
+                    socket,
+                    SOL_SOCKET,
+                    SO_ATTACH_BPF as i32,
+                    std::ptr::from_ref(&prog_fd).cast(),
+                    std::mem::size_of_val(&prog_fd) as u32,
+                )
+            },
+            SocketFilterKind::AttachReuseport => unsafe {
+                setsockopt(
+                    socket,
+                    SOL_SOCKET,
+                    SO_ATTACH_REUSEPORT_EBPF as i32,
+                    std::ptr::from_ref(&prog_fd).cast(),
+                    std::mem::size_of_val(&prog_fd) as u32,
+                )
+            },
         };
+
         if ret < 0 {
             return Err(SocketFilterError::SoAttachEbpfError {
                 io_error: io::Error::last_os_error(),

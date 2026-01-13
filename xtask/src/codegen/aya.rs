@@ -134,6 +134,7 @@ fn codegen_bindings(opts: &SysrootOptions, libbpf_dir: &Path) -> Result<()> {
             "BPF_PSEUDO_.*",
             "BPF_.*",
             "SO_ATTACH_BPF",
+            "SO_ATTACH_REUSEPORT_EBPF",
             "SO_DETACH_BPF",
             // BTF
             "BTF_INT_.*",
